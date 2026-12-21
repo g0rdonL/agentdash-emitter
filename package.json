@@ -1,7 +1,6 @@
 {
-  "name": "agent-status-widget-emitter",
-  "version": "0.0.1",
-  "private": true,
+  "name": "agentdash-emitter",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
@@ -10,12 +9,30 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "tsx": "^4.19.2",
     "zod": "^3.24.1"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
-    "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vitest": "^3.0.0"
+  },
+  "description": "Reports your AI coding agents' status (Claude Code, OpenCode) to the AgentDash phone widget",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/g0rdonL/agentdash-emitter.git"
+  },
+  "homepage": "https://agentdash.gordonlee.xyz",
+  "bin": {
+    "agentdash-emitter": "bin/agentdash-emitter.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/*.ts",
+    "!src/*.test.ts",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20.6"
   }
 }
