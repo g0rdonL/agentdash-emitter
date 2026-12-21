@@ -70,6 +70,21 @@ function collect(poller: ClaudePoller): StatusEvent[] {
 describe("ClaudePoller", () => {
   const NOW = 1_752_500_000_000;
 
+  it("uses a hook-reported status instead of assuming thinking", () => {
+    const claudeDir = makeClaudeDir([{ cwd: "/w/hooked", sessionId: "sess-hook" }]);
+    const poller = new ClaudePoller({
+      claudeDir,
+      execFn: makeExecFn([{ pid: 300, cwd: "/w/hooked", ppid: 1 }]),
+      nowFn: () => NOW,
+      statusFor: (id) => (id === "sess-hook" ? "permission_required" : undefined),
+    });
+    expect(collect(poller)).toEqual([
+      expect.objectContaining({ sessionId: "sess-hook", status: "permission_required" }),
+    ]);
+    expect(poller.isLive("sess-hook")).toBe(true);
+    expect(poller.liveEvents()[0].status).toBe("permission_required");
+  });
+
   it("emits thinking for a new process-backed session", () => {
     const claudeDir = makeClaudeDir([{
       cwd: "/Users/gordon/dev/foo",

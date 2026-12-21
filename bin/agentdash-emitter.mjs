@@ -4,12 +4,15 @@
 //   agentdash-emitter install --token <key>    run in the background at login
 //   agentdash-emitter uninstall                remove the background service
 //   agentdash-emitter status                   show whether the service is installed
+//   agentdash-emitter hook [--source gemini]   agent hook: report status from stdin
+//   agentdash-emitter notify --session ...     report a status from a script
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
+import { DEFAULT_HOOK_PORT, runHook, runNotify } from "./hook-client.mjs";
 
 export const DEFAULT_BACKEND_URL = "https://fhtykmlxrvguwgnsrhrm.supabase.co/functions/v1";
 const LABEL = "ink.agentdash.emitter";
@@ -27,11 +30,20 @@ Usage:
   agentdash-emitter install --token <api-key>     start now and at every login
   agentdash-emitter uninstall                     stop and remove the background service
   agentdash-emitter status                        is the background service installed?
+  agentdash-emitter hook [--source <agent>]       for agent hooks: reads the hook JSON on stdin
+  agentdash-emitter notify --session <id> --status <status> [--label <text>] [--source <name>]
+                                                  report a status from any script
+
+Sources (Claude Code, Codex CLI and the hook listener are on by default):
+  --opencode        also report OpenCode sessions (env OPENCODE_POLLER_ENABLED=1)
+  --kimi            also report Kimi CLI sessions (env KIMI_POLLER_ENABLED=1)
+  --no-codex        don't report Codex CLI sessions (env CODEX_POLLER=0)
+  --no-hooks        don't listen for agent hooks (env HOOK_SERVER=0)
+  --hook-port <n>   hook listener port on 127.0.0.1 (default ${DEFAULT_HOOK_PORT}; env AGENTDASH_HOOK_PORT)
 
 Options:
   --token <key>     API key from https://agentdash.gordonlee.xyz (or env ACCOUNT_TOKEN)
   --backend <url>   backend URL (default ${DEFAULT_BACKEND_URL}; env BACKEND_URL)
-  --opencode        also report OpenCode sessions (env OPENCODE_POLLER_ENABLED=1)
   --force           overwrite an existing install
 
 Only session status leaves your machine: no code, prompts or messages.`);
@@ -39,14 +51,34 @@ Only session status leaves your machine: no code, prompts or messages.`);
 }
 
 export function parseArgs(argv) {
-  const out = { cmd: "run", token: undefined, backend: undefined, opencode: false, force: false };
+  const out = {
+    cmd: "run", token: undefined, backend: undefined, opencode: false, kimi: false, codex: true, hooks: true,
+    hookPort: undefined, force: false, source: undefined, session: undefined, status: undefined, label: undefined, cwd: undefined,
+  };
+  const value = (flag) => {
+    const v = args.shift();
+    if (v === undefined || v.startsWith("--")) throw new Error(`${flag} needs a value`);
+    return v;
+  };
   const args = [...argv];
   if (args[0] && !args[0].startsWith("-")) out.cmd = args.shift();
   while (args.length) {
     const a = args.shift();
-    if (a === "--token") out.token = args.shift();
-    else if (a === "--backend") out.backend = args.shift();
+    if (a === "--token") out.token = value(a);
+    else if (a === "--backend") out.backend = value(a);
     else if (a === "--opencode") out.opencode = true;
+    else if (a === "--kimi") out.kimi = true;
+    else if (a === "--no-codex") out.codex = false;
+    else if (a === "--no-hooks") out.hooks = false;
+    else if (a === "--hook-port") {
+      out.hookPort = Number(value(a));
+      if (!Number.isInteger(out.hookPort) || out.hookPort < 1 || out.hookPort > 65535) throw new Error("--hook-port must be 1-65535");
+    }
+    else if (a === "--source") out.source = value(a);
+    else if (a === "--session") out.session = value(a);
+    else if (a === "--status") out.status = value(a);
+    else if (a === "--label") out.label = value(a);
+    else if (a === "--cwd") out.cwd = value(a);
     else if (a === "--force") out.force = true;
     else if (a === "-h" || a === "--help") out.cmd = "help";
     else throw new Error(`unknown argument: ${a}`);
@@ -58,7 +90,22 @@ function resolveConfig(opts) {
   const token = opts.token ?? process.env.ACCOUNT_TOKEN;
   const backend = (opts.backend ?? process.env.BACKEND_URL ?? DEFAULT_BACKEND_URL).replace(/\/+$/, "");
   const opencode = opts.opencode || process.env.OPENCODE_POLLER_ENABLED === "1";
-  return { token, backend, opencode };
+  const kimi = opts.kimi || process.env.KIMI_POLLER_ENABLED === "1";
+  const codex = opts.codex && process.env.CODEX_POLLER !== "0";
+  const hooks = opts.hooks && process.env.HOOK_SERVER !== "0";
+  const hookPort = opts.hookPort ?? (Number(process.env.AGENTDASH_HOOK_PORT) || undefined);
+  return { token, backend, opencode, kimi, codex, hooks, hookPort };
+}
+
+/** Env switches for the emitter process, shared by run / launchd / systemd. */
+export function sourceEnv({ opencode, kimi, codex = true, hooks = true, hookPort }) {
+  const env = {};
+  if (opencode) env.OPENCODE_POLLER_ENABLED = "1";
+  if (kimi) env.KIMI_POLLER_ENABLED = "1";
+  if (!codex) env.CODEX_POLLER = "0";
+  if (!hooks) env.HOOK_SERVER = "0";
+  if (hookPort) env.AGENTDASH_HOOK_PORT = String(hookPort);
+  return env;
 }
 
 function tsxLoader() {
@@ -72,7 +119,7 @@ function run(cfg) {
       ...process.env,
       BACKEND_URL: cfg.backend,
       ACCOUNT_TOKEN: cfg.token,
-      ...(cfg.opencode ? { OPENCODE_POLLER_ENABLED: "1" } : {}),
+      ...sourceEnv(cfg),
     },
   });
   for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => child.kill(sig));
@@ -81,9 +128,8 @@ function run(cfg) {
 
 const xml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-export function launchdPlist({ node, script, token, backend, opencode, logPath, path }) {
-  const env = { PATH: path, BACKEND_URL: backend, ACCOUNT_TOKEN: token };
-  if (opencode) env.OPENCODE_POLLER_ENABLED = "1";
+export function launchdPlist({ node, script, token, backend, logPath, path, ...sources }) {
+  const env = { PATH: path, BACKEND_URL: backend, ACCOUNT_TOKEN: token, ...sourceEnv(sources) };
   const envXml = Object.entries(env)
     .map(([k, v]) => `        <key>${k}</key>\n        <string>${xml(v)}</string>`).join("\n");
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -116,7 +162,7 @@ ${envXml}
 `;
 }
 
-export function systemdUnit({ node, script, token, backend, opencode, path }) {
+export function systemdUnit({ node, script, token, backend, path, ...sources }) {
   const q = (v) => `"${String(v).replace(/(["\\])/g, "\\$1")}"`;
   return `[Unit]
 Description=AgentDash emitter
@@ -127,7 +173,7 @@ ExecStart=${node} ${script}
 Environment=PATH=${q(path)}
 Environment=BACKEND_URL=${q(backend)}
 Environment=ACCOUNT_TOKEN=${q(token)}
-${opencode ? "Environment=OPENCODE_POLLER_ENABLED=1\n" : ""}Restart=always
+${Object.entries(sourceEnv(sources)).map(([k, v]) => `Environment=${k}=${q(v)}\n`).join("")}Restart=always
 RestartSec=10
 
 [Install]
@@ -179,10 +225,24 @@ function uninstall() {
   console.log("Uninstalled.");
 }
 
-function main() {
+async function main() {
   let opts;
-  try { opts = parseArgs(process.argv.slice(2)); } catch (e) { console.error(e.message); usage(1); }
+  try { opts = parseArgs(process.argv.slice(2)); } catch (e) {
+    if (process.argv[2] === "hook") process.exit(0); // never break an agent over a typo
+    console.error(e.message); usage(1);
+  }
   if (opts.cmd === "help") usage(0);
+  const port = opts.hookPort ?? (Number(process.env.AGENTDASH_HOOK_PORT) || undefined);
+  if (opts.cmd === "hook") return runHook({ source: opts.source ?? "claude", port });
+  if (opts.cmd === "notify") {
+    try {
+      await runNotify({ ...opts, source: opts.source ?? "custom", port });
+    } catch (e) {
+      console.error(e.message);
+      process.exit(1);
+    }
+    return;
+  }
   if (opts.cmd === "uninstall") return uninstall();
   if (opts.cmd === "status") {
     const { file } = paths();

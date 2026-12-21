@@ -1,6 +1,6 @@
 {
   "name": "agentdash-emitter",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
@@ -17,7 +17,7 @@
     "typescript": "^5.7.2",
     "vitest": "^3.0.0"
   },
-  "description": "Reports your AI coding agents' status (Claude Code, OpenCode) to the AgentDash phone widget",
+  "description": "Reports your AI coding agents' status (Claude Code, Codex CLI, OpenCode, Kimi CLI, Gemini CLI and anything with hooks) to the AgentDash phone widget",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/g0rdonL/agentdash-emitter.git"
