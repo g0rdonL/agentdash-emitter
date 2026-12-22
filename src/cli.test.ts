@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs module without types
-import { parseArgs, launchdPlist, systemdUnit, DEFAULT_BACKEND_URL } from "../bin/agentdash-emitter.mjs";
+import { parseArgs, launchdPlist, systemdUnit, sourceEnv, DEFAULT_BACKEND_URL } from "../bin/agentdash-emitter.mjs";
 
 describe("agentdash-emitter CLI", () => {
   it("defaults to run", () => {
@@ -24,5 +24,22 @@ describe("agentdash-emitter CLI", () => {
   });
   it("quotes the token in the systemd unit", () => {
     expect(systemdUnit(spec)).toContain('Environment=ACCOUNT_TOKEN="a&b<c"');
+  });
+  it("parses source switches and notify fields", () => {
+    expect(parseArgs(["install", "--token", "k", "--kimi", "--no-codex", "--no-hooks", "--hook-port", "5000"]))
+      .toMatchObject({ kimi: true, codex: false, hooks: false, hookPort: 5000 });
+    expect(parseArgs(["notify", "--session", "s", "--status", "waiting", "--label", "x", "--source", "aider"]))
+      .toMatchObject({ cmd: "notify", session: "s", status: "waiting", label: "x", source: "aider" });
+    expect(() => parseArgs(["--hook-port", "99999"])).toThrow(/hook-port/);
+    expect(() => parseArgs(["--token"])).toThrow(/needs a value/);
+  });
+  it("only writes env for non-default sources", () => {
+    expect(sourceEnv({})).toEqual({});
+    expect(sourceEnv({ opencode: true, kimi: true, codex: false, hooks: false, hookPort: 5000 })).toEqual({
+      OPENCODE_POLLER_ENABLED: "1", KIMI_POLLER_ENABLED: "1", CODEX_POLLER: "0", HOOK_SERVER: "0", AGENTDASH_HOOK_PORT: "5000",
+    });
+    const unit = systemdUnit({ ...spec, kimi: true });
+    expect(unit).toContain('Environment=KIMI_POLLER_ENABLED="1"');
+    expect(unit).toContain('Environment=OPENCODE_POLLER_ENABLED="1"');
   });
 });

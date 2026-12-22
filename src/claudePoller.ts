@@ -2,7 +2,7 @@ import { execSync as nodeExecSync } from "child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "fs";
 import { basename, dirname, join } from "path";
 import { homedir } from "os";
-import type { StatusEvent } from "./contract.js";
+import type { ActiveStatus, StatusEvent } from "./contract.js";
 import process from "node:process";
 
 /**
@@ -46,6 +46,11 @@ export interface ClaudePollerOptions {
   statePath?: string;
   /** Session ids owned by Paseo; never assigned to a standalone process. */
   excludeSessionIds?: () => Set<string>;
+  /**
+   * Status reported by Claude Code hooks for a session, if any. Hooks know
+   * waiting / permission_required; without them every live row is thinking.
+   */
+  statusFor?: (sessionId: string) => ActiveStatus | undefined;
 }
 
 interface LiveSession {
@@ -105,6 +110,11 @@ export function firstPromptLabel(filePath: string): string | null {
 // so ancestry can't catch it). Recognised by their fixed first prompt.
 const HELPER_PROMPT_RE = /^You are Herald\b/;
 
+/** Whether a session's first prompt marks it as a helper (never a row). */
+export function isHelperPrompt(prompt: string): boolean {
+  return HELPER_PROMPT_RE.test(prompt);
+}
+
 export class ClaudePoller {
   private readonly claudeDir: string;
   private readonly intervalMs: number;
@@ -112,6 +122,7 @@ export class ClaudePoller {
   private readonly nowFn: () => number;
   private readonly statePath: string | undefined;
   private readonly excludeSessionIds: () => Set<string>;
+  private readonly statusFor: (sessionId: string) => ActiveStatus | undefined;
   private timer: ReturnType<typeof setInterval> | null = null;
   private known = new Map<string, LiveSession>();
   // pid -> session it was first assigned. Keeps two claude processes sharing a
@@ -126,6 +137,7 @@ export class ClaudePoller {
     this.nowFn = opts.nowFn ?? Date.now;
     this.statePath = opts.statePath;
     this.excludeSessionIds = opts.excludeSessionIds ?? (() => new Set());
+    this.statusFor = opts.statusFor ?? (() => undefined);
     this.loadState();
   }
 
@@ -170,12 +182,17 @@ export class ClaudePoller {
     this.timer = null;
   }
 
+  /** Whether this poller currently reports the session (its process is alive). */
+  isLive(sessionId: string): boolean {
+    return this.known.has(sessionId);
+  }
+
   /** Currently reported sessions, for the heartbeat loop. */
   liveEvents(): StatusEvent[] {
     const now = this.nowFn();
     return [...this.known.values()].map((s) => ({
       sessionId: s.sessionId,
-      status: "thinking" as const,
+      status: this.statusFor(s.sessionId) ?? "thinking",
       projectLabel: s.label,
       updatedAt: now,
     }));
@@ -191,7 +208,7 @@ export class ClaudePoller {
       if (!prev) {
         onEvent({
           sessionId,
-          status: "thinking",
+          status: this.statusFor(sessionId) ?? "thinking",
           projectLabel: s.label,
           updatedAt: now,
         });

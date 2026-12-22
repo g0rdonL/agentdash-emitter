@@ -43,3 +43,17 @@ export function paseoSessionIds(
   }
   return ids;
 }
+
+/** paseoSessionIds(), re-read at most every `ttlMs` (hooks fire per tool call). */
+export function cachedPaseoSessionIds(ttlMs = 30_000, nowFn = Date.now): () => Set<string> {
+  let at = -Infinity;
+  let ids = new Set<string>();
+  return () => {
+    const now = nowFn();
+    if (now - at >= ttlMs) {
+      ids = paseoSessionIds();
+      at = now;
+    }
+    return ids;
+  };
+}
