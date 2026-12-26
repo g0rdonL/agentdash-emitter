@@ -42,7 +42,7 @@ Sources (Claude Code, Codex CLI and the hook listener are on by default):
   --hook-port <n>   hook listener port on 127.0.0.1 (default ${DEFAULT_HOOK_PORT}; env AGENTDASH_HOOK_PORT)
 
 Options:
-  --token <key>     API key from https://agentdash.gordonlee.xyz (or env ACCOUNT_TOKEN)
+  --token <key>     API key from https://agentdash.ink (or env ACCOUNT_TOKEN)
   --backend <url>   backend URL (default ${DEFAULT_BACKEND_URL}; env BACKEND_URL)
   --force           overwrite an existing install
 
@@ -250,7 +250,7 @@ async function main() {
   }
   const cfg = resolveConfig(opts);
   if (!cfg.token) {
-    console.error("An API key is required: --token <key> (create one at https://agentdash.gordonlee.xyz)");
+    console.error("An API key is required: --token <key> (create one at https://agentdash.ink)");
     process.exit(1);
   }
   try {

@@ -22,7 +22,7 @@
     "type": "git",
     "url": "git+https://github.com/g0rdonL/agentdash-emitter.git"
   },
-  "homepage": "https://agentdash.gordonlee.xyz",
+  "homepage": "https://agentdash.ink",
   "bin": {
     "agentdash-emitter": "bin/agentdash-emitter.mjs"
   },
