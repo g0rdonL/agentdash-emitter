@@ -1,6 +1,6 @@
 # AgentDash Emitter
 
-The companion daemon for [AgentDash](https://agentdash.gordonlee.xyz) — the
+The companion daemon for [AgentDash](https://agentdash.ink) — the
 Android home-screen widget for your AI coding agents' status & usage limits.
 
 Runs on your own machine. Reads local agent session status (Claude Code,
@@ -15,7 +15,7 @@ only session status metadata.
 
 Needs Node 20.6+ on macOS or Linux.
 
-1. Sign in at [agentdash.gordonlee.xyz](https://agentdash.gordonlee.xyz) with
+1. Sign in at [agentdash.ink](https://agentdash.ink) with
    GitHub or Google and click **Create New Key**.
 2. Install the emitter and start it as a background service (launchd on macOS,
    a systemd user unit on Linux), so it keeps reporting after a reboot:
